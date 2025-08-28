@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <title>五子棋游戏</title>
+    <style>
+      body {
+        font-family: Arial, sans-serif;
+      }
+      #game {
+        display: flex;
+      }
+      #board {
+        border: 1px solid #000;
+        margin-right: 20px;
+      }
+      .cell {
+        width: 30px;
+        height: 30px;
+        border: 1px solid #ccc;
+        float: left;
+      }
+      .black {
+        background-color: #000;
+        border-radius: 50%;
+      }
+      .white {
+        background-color: #fff;
+        border: 1px solid #000;
+        border-radius: 50%;
+      }
+      #chat {
+        width: 300px;
+        border: 1px solid #ccc;
+        padding: 10px;
+      }
+      #messages {
+        height: 200px;
+        overflow-y: scroll;
+        border: 1px solid #ccc;
+        margin-bottom: 10px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>五子棋游戏</h1>
+    <div>
+      <input type="text" id="roomInput" placeholder="输入房间号" />
+      <button onclick="joinRoom()">加入房间</button>
+    </div>
+    <div id="game" style="display: none">
+      <div>
+        <div id="board"></div>
+        <div>当前回合: <span id="turn">黑方</span></div>
+        <button onclick="restartGame()">重新开始</button>
+      </div>
+      <div id="chat">
+        <div id="messages"></div>
+        <input type="text" id="messageInput" placeholder="输入消息" />
+        <button onclick="sendMessage()">发送</button>
+      </div>
+    </div>
+
+    <script>
+      let ws = null;
+      let currentRoom = null;
+      let myRole = null;
+      const boardSize = 15;
+
+      function initializeBoard() {
+        const board = document.getElementById("board");
+        board.innerHTML = "";
+        board.style.width = boardSize * 30 + "px";
+        board.style.height = boardSize * 30 + "px";
+
+        for (let y = 0; y < boardSize; y++) {
+          for (let x = 0; x < boardSize; x++) {
+            const cell = document.createElement("div");
+            cell.className = "cell";
+            cell.dataset.x = x;
+            cell.dataset.y = y;
+            cell.addEventListener("click", () => makeMove(x, y));
+            board.appendChild(cell);
+          }
+        }
+      }
+
+      function renderBoard(boardData) {
+        const cells = document.getElementsByClassName("cell");
+        for (let y = 0; y < boardSize; y++) {
+          for (let x = 0; x < boardSize; x++) {
+            const index = y * boardSize + x;
+            cells[index].className = "cell";
+            if (boardData[x][y] === "black") {
+              cells[index].classList.add("black");
+            } else if (boardData[x][y] === "white") {
+              cells[index].classList.add("white");
+            }
+          }
+        }
+      }
+
+      function joinRoom() {
+        const room = document.getElementById("roomInput").value;
+        if (!room) return;
+
+        ws = new WebSocket("ws://localhost:8080/ws");
+        ws.onmessage = function (event) {
+          const msg = JSON.parse(event.data);
+          handleMessage(msg);
+        };
+
+        ws.onopen = function () {
+          ws.send(JSON.stringify({ type: "join", room: room }));
+          currentRoom = room;
+        };
+      }
+
+      function handleMessage(msg) {
+        switch (msg.type) {
+          case "joined":
+            myRole = msg.role;
+            document.getElementById("game").style.display = "flex";
+            initializeBoard();
+            renderBoard(msg.board);
+            addMessage("系统", msg.content);
+            break;
+          case "player_joined":
+            addMessage("系统", msg.content);
+            break;
+          case "game_start":
+            addMessage("系统", msg.content);
+            document.getElementById("turn").textContent =
+              msg.turn === "black" ? "黑方" : "白方";
+            break;
+          case "moved":
+            renderBoard(msg.board);
+            document.getElementById("turn").textContent =
+              msg.turn === "black" ? "黑方" : "白方";
+            addMessage(
+              "系统",
+              `${msg.role === "black" ? "黑方" : "白方"}在(${msg.position[0]},${
+                msg.position[1]
+              })落子`
+            );
+            break;
+          case "win":
+            addMessage("系统", msg.content);
+            alert(`${msg.role === "black" ? "黑方" : "白方"}获胜!`);
+            break;
+          case "chat":
+            addMessage(msg.role === "black" ? "黑方" : "白方", msg.content);
+            break;
+          case "restarted":
+            renderBoard(msg.board);
+            document.getElementById("turn").textContent =
+              msg.turn === "black" ? "黑方" : "白方";
+            addMessage("系统", msg.content);
+            break;
+          case "error":
+            alert(msg.content);
+            break;
+        }
+      }
+
+      function makeMove(x, y) {
+        if (!ws || !currentRoom || !myRole) return;
+
+        ws.send(
+          JSON.stringify({
+            type: "move",
+            room: currentRoom,
+            position: [x, y],
+          })
+        );
+      }
+
+      function sendMessage() {
+        const input = document.getElementById("messageInput");
+        const content = input.value;
+        if (!content) return;
+
+        ws.send(
+          JSON.stringify({
+            type: "chat",
+            room: currentRoom,
+            content: content,
+          })
+        );
+
+        input.value = "";
+      }
+
+      function restartGame() {
+        if (!ws || !currentRoom) return;
+
+        ws.send(
+          JSON.stringify({
+            type: "restart",
+            room: currentRoom,
+          })
+        );
+      }
+
+      function addMessage(sender, content) {
+        const messages = document.getElementById("messages");
+        const message = document.createElement("div");
+        message.textContent = `${sender}: ${content}`;
+        messages.appendChild(message);
+        messages.scrollTop = messages.scrollHeight;
+      }
+    </script>
+  </body>
+</html>
