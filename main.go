@@ -44,7 +44,7 @@ type Message struct {
 }
 
 var rooms = make(map[string]*GameRoom)
-var roomsMutex sync.Mutex
+var roomsMutex sync.RWMutex
 
 func main() {
 	http.HandleFunc("/ws", handleWebSocket)
@@ -90,20 +90,32 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleJoin(conn *websocket.Conn, msg Message) {
-	roomsMutex.Lock()
-	defer roomsMutex.Unlock()
-
+	// 先尝试用读锁获取房间
+	roomsMutex.RLock()
 	room, exists := rooms[msg.Room]
+	roomsMutex.RUnlock()
+
 	if !exists {
-		// 创建新房间
-		room = &GameRoom{
-			ID:      msg.Room,
-			Players: make(map[string]*Player),
-			Board:   [15][15]string{},
-			Turn:    "black",
+		// 房间不存在，需要创建，使用写锁
+		roomsMutex.Lock()
+		// 再次检查，防止其他goroutine已经创建
+		room, exists = rooms[msg.Room]
+		if !exists {
+			// 创建新房间
+			room = &GameRoom{
+				ID:      msg.Room,
+				Players: make(map[string]*Player),
+				Board:   [15][15]string{},
+				Turn:    "black",
+			}
+			rooms[msg.Room] = room
 		}
-		rooms[msg.Room] = room
+		roomsMutex.Unlock()
 	}
+
+	// 使用房间级锁进行操作
+	room.Mutex.Lock()
+	defer room.Mutex.Unlock()
 
 	// 分配角色
 	role := "black"
@@ -148,13 +160,18 @@ func handleJoin(conn *websocket.Conn, msg Message) {
 }
 
 func handleMove(conn *websocket.Conn, msg Message) {
-	roomsMutex.Lock()
-	defer roomsMutex.Unlock()
-
+	// 使用读锁获取房间引用
+	roomsMutex.RLock()
 	room, exists := rooms[msg.Room]
+	roomsMutex.RUnlock()
+
 	if !exists {
 		return
 	}
+
+	// 使用房间级锁进行操作
+	room.Mutex.Lock()
+	defer room.Mutex.Unlock()
 
 	// 检查是否是当前玩家的回合
 	player := getPlayerByConn(room, conn)
@@ -198,10 +215,18 @@ func handleMove(conn *websocket.Conn, msg Message) {
 }
 
 func handleChat(conn *websocket.Conn, msg Message) {
+	// 使用读锁获取房间引用
+	roomsMutex.RLock()
 	room, exists := rooms[msg.Room]
+	roomsMutex.RUnlock()
+
 	if !exists {
 		return
 	}
+
+	// 使用房间级锁进行操作
+	room.Mutex.Lock()
+	defer room.Mutex.Unlock()
 
 	player := getPlayerByConn(room, conn)
 	if player == nil {
@@ -217,13 +242,18 @@ func handleChat(conn *websocket.Conn, msg Message) {
 }
 
 func handleRestart(_ *websocket.Conn, msg Message) {
-	roomsMutex.Lock()
-	defer roomsMutex.Unlock()
-
+	// 使用读锁获取房间引用
+	roomsMutex.RLock()
 	room, exists := rooms[msg.Room]
+	roomsMutex.RUnlock()
+
 	if !exists {
 		return
 	}
+
+	// 使用房间级锁进行操作
+	room.Mutex.Lock()
+	defer room.Mutex.Unlock()
 
 	// 重置游戏状态
 	room.Board = [15][15]string{}
